@@ -1,0 +1,19 @@
+{
+  "name": "gha-hotel-search-automation",
+  "version": "1.0.0",
+  "description": "Production-ready Playwright TypeScript UI test automation framework for GHA DISCOVERY Hotel Search",
+  "private": true,
+  "scripts": {
+    "test": "playwright test",
+    "test:headed": "playwright test",
+    "test:ui": "playwright test --ui",
+    "typecheck": "tsc --noEmit",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.50.0",
+    "@types/node": "^22.0.0",
+    "dotenv": "^16.4.7",
+    "typescript": "^5.7.0"
+  }
+}

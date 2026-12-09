@@ -1,0 +1,115 @@
+name: Playwright Hotel Search CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: 'Target base URL (prefer staging/QA; live site enforces strict CloudFront rate limits)'
+        required: false
+        default: 'https://www.ghadiscovery.com'
+        type: string
+      test_suite:
+        description: 'Test suite to run manually'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - positive
+          - negative
+      headless:
+        description: 'Run Chromium headless (false runs headed via xvfb-run)'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'false'
+          - 'true'
+
+permissions:
+  contents: read
+
+jobs:
+  static-checks:
+    name: TypeScript & Test Discovery
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Verify Playwright test discovery
+        run: npx playwright test --list
+
+  e2e-tests:
+    name: Playwright E2E (Manual Dispatch)
+    if: github.event_name == 'workflow_dispatch'
+    needs: static-checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium & OS dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright suite (serial, single worker)
+        env:
+          BASE_URL: ${{ inputs.target_url }}
+          HEADLESS: ${{ inputs.headless }}
+          STRICT_RATE_LIMIT_GUARD: 'true'
+        run: |
+          if [ "${{ inputs.test_suite }}" = "positive" ]; then
+            TARGET_SPEC="tests/hotel-search.spec.ts"
+          elif [ "${{ inputs.test_suite }}" = "negative" ]; then
+            TARGET_SPEC="tests/hotel-search-negative.spec.ts"
+          else
+            TARGET_SPEC=""
+          fi
+
+          if [ "${{ inputs.headless }}" = "true" ]; then
+            npx playwright test $TARGET_SPEC
+          else
+            xvfb-run --auto-servernum npx playwright test $TARGET_SPEC
+          fi
+
+      - name: Upload Playwright HTML Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-html-report
+          path: playwright-report/
+          retention-days: 14
+
+      - name: Upload Failure Evidence (Screenshots, Videos, Traces)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failure-evidence
+          path: test-results/
+          retention-days: 14
