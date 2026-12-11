@@ -15,12 +15,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Install dependencies
@@ -49,14 +49,16 @@ jobs:
     needs: static-checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      pages_artifact_uploaded: ${{ steps.upload-pages.outputs.artifact_id != '' }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Install dependencies
@@ -75,16 +77,58 @@ jobs:
 
       - name: Upload Playwright HTML Report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-html-report
           path: playwright-report/
           retention-days: 14
 
+      - name: Prepare report for GitHub Pages
+        if: >-
+          always() &&
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' &&
+          hashFiles('playwright-report/index.html') != ''
+        id: upload-pages
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: playwright-report/
+
       - name: Upload Failure Evidence (Screenshots, Videos, Traces)
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-failure-evidence
           path: test-results/
           retention-days: 14
+
+  deploy-report:
+    name: Publish Playwright Report
+    needs: e2e-tests
+    if: >-
+      always() &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' &&
+      needs.e2e-tests.outputs.pages_artifact_uploaded == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v6
+
+      - name: Deploy Playwright report
+        id: deployment
+        uses: actions/deploy-pages@v5
+
+      - name: Add report link to workflow summary
+        env:
+          REPORT_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          echo "## Playwright Report" >> "$GITHUB_STEP_SUMMARY"
+          echo "[Open the latest production report]($REPORT_URL)" >> "$GITHUB_STEP_SUMMARY"

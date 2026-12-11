@@ -155,7 +155,7 @@ The following checks were executed against the finalized implementation:
 | `npx playwright test --list` | **Passed** | Discovered 15 tests in 4 files: 7 E2E scenarios and 8 unit tests. |
 | `GHA_NEG_002` synthetic HTTP 429 check | **Passed** | The local route-interception test passed in `376ms` and recorded `HTTP 429` guardrail abort behavior. |
 
-The live GHA production scenarios and DOM inspection remain documented as observed findings, not as rerun CI evidence in this offline validation snapshot. GitHub Actions runs the E2E suite against production on pull requests targeting `main` and pushes to `main`.
+The validation results above are an offline snapshot and do not include a live production run. GitHub Actions runs the E2E suite against production on pull requests targeting `main` and pushes to `main`.
 
 ## 14. Bugs and Observations
 Directly observed on `https://www.ghadiscovery.com` during live Chrome DevTools inspection:
@@ -171,7 +171,8 @@ Directly observed on `https://www.ghadiscovery.com` during live Chrome DevTools 
 - Single worker (`workers: 1`), sequential execution (`fullyParallel: false`), `retries: 0`, `slowMo: 0` by default, and no load/loop testing.
 - Production is the default target and can be disabled with `ALLOW_PRODUCTION_TESTS=false`; tests remain serial with zero retries and the rate-limit guard enabled. Configure `RATE_LIMIT_MONITORED_HOSTS` for any cross-origin application APIs.
 - `utils/rateLimitGuard.ts` immediately aborts on `HTTP 429`, `HTTP 403`, Cloudflare challenge headers/interstitials, or CAPTCHA selectors without retrying or bypassing.
-- GitHub Actions CI ([.github/workflows/playwright.yml](.github/workflows/playwright.yml)) runs type, discovery, unit, and synthetic guardrail checks, then runs the full E2E suite against production on pull requests targeting `main` and pushes to `main`.
+- GitHub Actions CI ([.github/workflows/playwright.yml](.github/workflows/playwright.yml)) runs type, discovery, unit, and synthetic guardrail checks, then runs the full E2E suite against production on pull requests targeting `main` and pushes to `main`. For pushes to `main`, the latest generated report is published publicly to [GitHub Pages](https://sureshkrishna-m.github.io/gha-hotel-search-automation/); its URL also appears in the run summary. Pull-request runs retain a private Actions report artifact.
+- GitHub Pages is configured to deploy from GitHub Actions. If you recreate this workflow in another repository, enable it under **Settings → Pages** and select **GitHub Actions** as the build and deployment source.
 
 ## 16. Coverage Notes
 - The suite contains seven E2E tests and eight focused unit tests. Unit tests cover date ranges, environment parsing/target safety, and localized price parsing.
