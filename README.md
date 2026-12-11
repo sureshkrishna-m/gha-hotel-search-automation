@@ -1,4 +1,4 @@
-# GHA DISCOVERY — Hotel Search Automation Framework
+# GHA DISCOVERY - Hotel Search Automation Framework
 
 ## 1. Project Overview
 A production-safe, maintainable UI test automation framework built with **Playwright** and **TypeScript** using the **Page Object Model (POM)** to validate the Hotel Search user journey on `https://www.ghadiscovery.com`.
@@ -11,7 +11,10 @@ Covers the end-to-end Hotel Search journey on `ghadiscovery.com`:
 4. Configure guests/rooms and submit the search.
 5. Verify search results URL query parameters, total results count, and rendered hotel card attributes.
 6. Apply an available filter (`Show available hotels only`) and verify every displayed hotel card complies with the filter business rule.
-7. Validate negative behavior (empty-destination search submission inline validation) and production rate-limit guardrails.
+7. Apply the `Signature Luxury` hotel collection filter and verify that displayed cards match it.
+8. Sort Dubai results by `Price: Low - High` and verify ascending member-price ordering.
+9. Validate negative behavior for empty-destination inline validation and unknown-destination zero-result outcomes.
+10. Verify production safety through the local HTTP 429 route-interception guardrail test and passive 403/Cloudflare/CAPTCHA protections.
 
 ## 3. Technology Stack
 - **Language:** TypeScript (`^5.7.0`, strict mode)
