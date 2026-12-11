@@ -99,7 +99,7 @@ Observed during a single-session, normal-pace Chrome DevTools inspection of `htt
 ## 5. Production Safety & Execution Policy
 - **Serial Single-Worker Execution:** `workers: 1`, `fullyParallel: false`, `retries: 0`, `slowMo: 0`, `headless: true` by default. `SLOW_MO_MS` and `HEADLESS` can be overridden for local debugging.
 - **Passive Rate-Limit & Challenge Guard (`utils/rateLimitGuard.ts`):** Monitors configured application hosts and DOM for `HTTP 429`, `HTTP 403`, Cloudflare headers/interstitials, and CAPTCHAs. Strict mode aborts without retries or bypasses.
-- **Production Safety:** Production is the configured default target for local runs and manual CI dispatch. `ALLOW_PRODUCTION_TESTS=false` disables production navigation; push/PR checks remain offline, and E2E runs retain one worker, zero retries, and the strict rate-limit guard.
+- **Production Safety:** Production is the configured target for local runs and automated CI E2E on pull requests targeting `main` and pushes to `main`. `ALLOW_PRODUCTION_TESTS=false` disables production navigation locally; CI explicitly enables production and retains one worker, zero retries, and the strict rate-limit guard.
 - **Zero Secrets/PII:** No credentials, tokens, payment details, or personal customer data exist in code, logs, or artifacts.
 
 ---
@@ -110,4 +110,4 @@ Observed during a single-session, normal-pace Chrome DevTools inspection of `htt
 - `npx playwright test --list`: 15 tests discovered across 4 files (7 E2E and 8 unit).
 - `GHA_NEG_002`: synthetic `HTTP 429` guardrail test passed with zero live-production traffic.
 
-Live GHA E2E scenarios require an explicit local run or manual GitHub Actions dispatch. Push and pull-request CI intentionally remains offline and does not send live search traffic to GHA DISCOVERY.
+This offline validation snapshot does not include live GHA E2E execution evidence. GitHub Actions runs the live E2E suite against GHA DISCOVERY on pull requests targeting `main` and pushes to `main`.

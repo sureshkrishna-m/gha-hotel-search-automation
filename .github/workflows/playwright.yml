@@ -5,35 +5,6 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  workflow_dispatch:
-    inputs:
-      target_url:
-        description: 'Target base URL (defaults to the available production environment)'
-        required: true
-        default: 'https://www.ghadiscovery.com'
-        type: string
-      allow_production:
-        description: 'Allow E2E traffic to production (enabled by default; disable to block it)'
-        required: false
-        default: true
-        type: boolean
-      test_suite:
-        description: 'Test suite to run manually'
-        required: false
-        default: 'all'
-        type: choice
-        options:
-          - all
-          - positive
-          - negative
-      headless:
-        description: 'Run Chromium headless (false runs headed via xvfb-run)'
-        required: false
-        default: 'true'
-        type: choice
-        options:
-          - 'false'
-          - 'true'
 
 permissions:
   contents: read
@@ -74,8 +45,7 @@ jobs:
         run: npx playwright test tests/e2e/hotel-search.spec.ts --grep 'GHA_NEG_002'
 
   e2e-tests:
-    name: Playwright E2E (Manual Dispatch)
-    if: github.event_name == 'workflow_dispatch'
+    name: Playwright E2E (Production)
     needs: static-checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -92,55 +62,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Validate E2E target
-        env:
-          TARGET_URL: ${{ inputs.target_url }}
-          ALLOW_PRODUCTION: ${{ inputs.allow_production }}
-        run: |
-          node -e '
-            const target = new URL(process.env.TARGET_URL);
-            if (!["http:", "https:"].includes(target.protocol)) {
-              throw new Error("TARGET_URL must use http or https");
-            }
-            const host = target.hostname.toLowerCase().replace(/\.$/, "");
-            const isGhaDomain = host === "ghadiscovery.com" || host.endsWith(".ghadiscovery.com");
-            const nonProductionLabels = ["dev", "development", "qa", "test", "stage", "staging"];
-            const isNamedNonProductionHost = host.split(".").some((label) => nonProductionLabels.includes(label));
-            const isProduction = isGhaDomain && !isNamedNonProductionHost;
-            if (isProduction && process.env.ALLOW_PRODUCTION !== "true") {
-              throw new Error("Production E2E is disabled because allow_production is false");
-            }
-          '
-
       - name: Install Playwright Chromium & OS dependencies
         run: npx playwright install --with-deps chromium
 
-      - name: Run Playwright suite (serial, single worker)
+      - name: Run Playwright suite against production
         env:
-          BASE_URL: ${{ inputs.target_url }}
-          HEADLESS: ${{ inputs.headless }}
-          ALLOW_PRODUCTION_TESTS: ${{ inputs.allow_production }}
+          BASE_URL: https://www.ghadiscovery.com
+          HEADLESS: 'true'
+          ALLOW_PRODUCTION_TESTS: 'true'
           STRICT_RATE_LIMIT_GUARD: 'true'
-        run: |
-          TEST_SPEC="tests/e2e/hotel-search.spec.ts"
-          if [ "${{ inputs.test_suite }}" = "positive" ]; then
-            TEST_GREP="GHA_POS_"
-          elif [ "${{ inputs.test_suite }}" = "negative" ]; then
-            TEST_GREP="GHA_NEG_"
-          else
-            TEST_GREP=""
-          fi
-
-          RUN_ARGS=("$TEST_SPEC")
-          if [ -n "$TEST_GREP" ]; then
-            RUN_ARGS+=(--grep "$TEST_GREP")
-          fi
-
-          if [ "${{ inputs.headless }}" = "true" ]; then
-            npx playwright test "${RUN_ARGS[@]}"
-          else
-            xvfb-run --auto-servernum npx playwright test "${RUN_ARGS[@]}"
-          fi
+        run: npx playwright test tests/e2e/hotel-search.spec.ts
 
       - name: Upload Playwright HTML Report
         if: always()
