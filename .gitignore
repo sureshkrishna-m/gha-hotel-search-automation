@@ -6,3 +6,5 @@ playwright/.cache/
 .env
 .DS_Store
 *.log
+docs/assignment-compliance.md
+docs/interview-presentation.md

@@ -5,7 +5,9 @@
   "private": true,
   "scripts": {
     "test": "playwright test",
-    "test:headed": "playwright test",
+    "test:unit": "playwright test tests/unit",
+    "test:e2e": "playwright test tests/e2e",
+    "test:e2e:headed": "playwright test tests/e2e --headed",
     "test:ui": "playwright test --ui",
     "typecheck": "tsc --noEmit",
     "report": "playwright show-report"

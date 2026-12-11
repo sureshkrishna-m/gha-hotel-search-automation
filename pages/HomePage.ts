@@ -33,6 +33,7 @@ export class HomePage extends BasePage {
   private readonly addRoomButton: Locator;
 
   private readonly searchButton: Locator;
+  private readonly destinationValidationError: Locator;
 
   constructor(page: Page, guard?: RateLimitGuardHandle) {
     super(page, guard);
@@ -58,6 +59,10 @@ export class HomePage extends BasePage {
     this.addRoomButton = this.roomsContainer.locator('button.tid-addRoomBtn');
 
     this.searchButton = this.searchForm.locator('button.tid-SearchBtn:visible').first();
+    this.destinationValidationError = this.searchForm
+      .locator('p')
+      .filter({ hasText: /Please enter a city, country, brand or hotel to start searching\./i })
+      .first();
   }
 
   /**
@@ -95,17 +100,14 @@ export class HomePage extends BasePage {
     await expect(this.destinationInput).toHaveValue(new RegExp(suggestionText, 'i'));
   }
 
-  /**
-   * Enters a destination query without selecting an autocomplete suggestion.
-   */
+  async getDestinationValue(): Promise<string> {
+    return this.destinationInput.inputValue();
+  }
+
   async enterDestinationQuery(query: string): Promise<void> {
     await this.destinationInput.click();
     await this.destinationInput.fill(query);
     await expect(this.destinationInput).toHaveValue(query);
-  }
-
-  async getDestinationValue(): Promise<string> {
-    return this.destinationInput.inputValue();
   }
 
   async getCheckInDateValue(): Promise<string> {
@@ -120,11 +122,8 @@ export class HomePage extends BasePage {
     return this.searchButton.isEnabled();
   }
 
-  /**
-   * Returns the number of currently visible autocomplete items matching the query.
-   */
-  async getAutocompleteOptionCount(): Promise<number> {
-    return this.autocompleteItems.count();
+  getDestinationValidationLocator(): Locator {
+    return this.destinationValidationError;
   }
 
   /**
@@ -137,9 +136,9 @@ export class HomePage extends BasePage {
     await this.navigateCalendarToMonth(dateRange.checkIn);
     await this.clickDayCell(dateRange.checkIn.getDate());
 
-    const stillOpen = await this.calendarPopover
-      .evaluate((el) => el.classList.contains('-open'))
-      .catch(() => false);
+    const stillOpen = await this.calendarPopover.evaluate((el) =>
+      el.classList.contains('-open'),
+    );
 
     if (!stillOpen) {
       await this.checkOutInput.click();
@@ -187,6 +186,7 @@ export class HomePage extends BasePage {
     const dayRegex = new RegExp(`^${dayOfMonth}$`);
     const targetDay = this.selectableCalendarDays
       .filter({
+        // Playwright resolves `has:` relative to the outer locator, so using `page.locator` avoids nesting `.nice-dates-popover` inside `.nice-dates-day`
         has: this.page.locator('.nice-dates-day_date', { hasText: dayRegex }),
       })
       .first();
@@ -196,15 +196,31 @@ export class HomePage extends BasePage {
   }
 
   /**
-   * Opens the guests/rooms popover and adjusts rooms, adults, and children counts.
+   * Configures guest counts in the currently supported single-room search form.
    */
   async configureGuests(config: GuestConfiguration): Promise<void> {
-    if (config.rooms < 1 || config.adults < 1 || config.children < 0) {
-      throw new Error(`Invalid guest configuration: ${JSON.stringify(config)}`);
+    if (
+      !Number.isInteger(config.rooms) ||
+      config.rooms !== 1 ||
+      !Number.isInteger(config.adults) ||
+      !Number.isInteger(config.children) ||
+      config.adults < 1 ||
+      config.children < 0
+    ) {
+      throw new Error(
+        `Guest configuration must contain one room, at least one adult, and a non-negative integer child count: ${JSON.stringify(config)}`,
+      );
     }
 
     await this.guestsTriggerButton.click();
     await expect(this.roomsContainer).toBeVisible();
+
+    const currentRoomCount = await this.roomRows.count();
+    if (currentRoomCount > config.rooms) {
+      throw new Error(
+        `Cannot configure ${config.rooms} room(s) when the form currently contains ${currentRoomCount}`,
+      );
+    }
 
     while ((await this.roomRows.count()) < config.rooms) {
       await this.addRoomButton.click();

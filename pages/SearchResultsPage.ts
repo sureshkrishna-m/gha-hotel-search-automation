@@ -1,5 +1,7 @@
 import { expect, Locator, Page } from '@playwright/test';
+import { environment } from '../config/environment';
 import { RateLimitGuardHandle } from '../utils/rateLimitGuard';
+import { parseDisplayedPrice } from '../utils/priceHelper';
 import { BasePage } from './BasePage';
 
 export type SortOption =
@@ -12,6 +14,7 @@ export type SortOption =
 export interface HotelCardSummary {
   name: string;
   brand: string;
+  collection: string;
   location: string;
   isUnavailable: boolean;
   memberPriceText: string | null;
@@ -30,24 +33,35 @@ const SORT_INPUT_SELECTOR_MAP: Record<SortOption, string> = {
 
 export class SearchResultsPage extends BasePage {
   private readonly resultsCountHeader: Locator;
+  private readonly noResultsHeading: Locator;
   private readonly hotelCards: Locator;
   private readonly showMoreButton: Locator;
-  private readonly listViewButton: Locator;
-  private readonly cardViewButton: Locator;
   private readonly availableOnlyLabel: Locator;
   private readonly availableOnlyCheckbox: Locator;
+  private readonly priceLoadingNotice: Locator;
+  private readonly priceSortRadioInput: Locator;
 
   constructor(page: Page, guard?: RateLimitGuardHandle) {
     super(page, guard);
 
     this.resultsCountHeader = page.locator('h4').filter({ hasText: /results?\s+found/i }).first();
-    this.hotelCards = page.locator('.tid-card');
+    this.noResultsHeading = page
+      .getByRole('heading', {
+        name: 'We couldn’t find any hotels matching your search criteria.',
+      })
+      .first();
+    // Scope to :visible because mobile/alternate-view card duplicates exist hidden in the DOM
+    this.hotelCards = page.locator('.tid-card:visible');
     this.showMoreButton = page.locator('button.tid-showMoreHotels');
-    this.listViewButton = page.locator('button:has(.tid-listIcon)');
-    this.cardViewButton = page.locator('button:has(.tid-gridIcon)');
     // Note: site class uses spelling "tid-avialableFilter"
     this.availableOnlyLabel = page.locator('.tid-avialableFilter label:visible').first();
     this.availableOnlyCheckbox = this.availableOnlyLabel.locator('input[type="checkbox"]');
+    this.priceLoadingNotice = page
+      .locator('span:visible', {
+        hasText: /Sort by price is not available while prices are loading/i,
+      })
+      .first();
+    this.priceSortRadioInput = page.locator('label:has(#sortPriceA):visible #sortPriceA').first();
   }
 
   /**
@@ -55,21 +69,34 @@ export class SearchResultsPage extends BasePage {
    * and verifies no rate-limit/bot challenge occurred.
    */
   async waitForResultsLoaded(expectCards: boolean = true): Promise<void> {
-    const checks: Promise<unknown>[] = [
+    const baseChecks: Promise<unknown>[] = [
       expect(this.page).toHaveURL(/\/search\/hotels/),
-      expect(this.resultsCountHeader).toBeVisible(),
     ];
 
     if (expectCards) {
-      const firstCard = this.hotelCards.first();
-      const firstCardRateOrUnavailable = firstCard
-        .locator('.CardPricesWapper h5, .tid-hotelUnavailable')
-        .first();
-      checks.push(expect(firstCard).toBeVisible());
-      checks.push(expect(firstCardRateOrUnavailable).toBeVisible());
+      baseChecks.push(
+        expect(this.resultsCountHeader).toBeVisible(),
+        expect(this.hotelCards.first()).toBeVisible(),
+      );
+    } else {
+      baseChecks.push(expect(this.noResultsHeading).toBeVisible());
     }
 
-    await this.runGuarded(Promise.all(checks));
+    await this.runGuarded(Promise.all(baseChecks));
+
+    if (expectCards) {
+      const rateTimeout = environment.rateHydrationTimeoutMs;
+      await this.runGuarded(
+        Promise.all([
+          expect(this.priceSortRadioInput).toBeEnabled({ timeout: rateTimeout }),
+          expect(this.priceLoadingNotice).toBeHidden({ timeout: rateTimeout }),
+          expect(
+            this.hotelCards.locator('.CardPricesWapper h5, .tid-hotelUnavailable').first(),
+          ).toBeVisible({ timeout: rateTimeout }),
+        ]),
+      );
+    }
+
     if (this.guard) {
       await this.guard.checkPageForChallenge();
     }
@@ -77,6 +104,10 @@ export class SearchResultsPage extends BasePage {
 
   getResultsHeaderLocator(): Locator {
     return this.resultsCountHeader;
+  }
+
+  getNoResultsHeadingLocator(): Locator {
+    return this.noResultsHeading;
   }
 
   /**
@@ -99,6 +130,22 @@ export class SearchResultsPage extends BasePage {
     return Number(match[1]);
   }
 
+  async waitForTotalResultsCount(expectedCount: number): Promise<void> {
+    await expect
+      .poll(() => this.getTotalResultsCount(), {
+        timeout: environment.rateHydrationTimeoutMs,
+      })
+      .toBe(expectedCount);
+  }
+
+  async waitForTotalResultsCountAtMost(maximumCount: number): Promise<void> {
+    await expect
+      .poll(async () => (await this.getTotalResultsCount()) <= maximumCount, {
+        timeout: environment.rateHydrationTimeoutMs,
+      })
+      .toBe(true);
+  }
+
   /**
    * Returns the number of currently rendered hotel cards in the DOM.
    */
@@ -115,33 +162,37 @@ export class SearchResultsPage extends BasePage {
 
     const nameLocator = card.locator('a.font-IvyModeRegular').first();
     const brandLocator = card.locator('a.uppercase').first();
+    const collectionLocator = card.locator('span.uppercase.text-white').first();
     const locationLocator = card.locator('div:has(> a.font-IvyModeRegular) + span').first();
     const unavailableBadge = card.locator('.tid-hotelUnavailable');
     const memberPriceHeading = card.locator('.CardPricesWapper h5').first();
     const bookNowLink = card.getByRole('link', { name: /book now/i }).first();
 
     const name = (await nameLocator.innerText()).trim();
-    const brand = (await brandLocator.isVisible().catch(() => false))
+    const brand = (await brandLocator.isVisible())
       ? (await brandLocator.innerText()).trim()
       : '';
-    const location = (await locationLocator.isVisible().catch(() => false))
+    const collection = (await collectionLocator.isVisible())
+      ? (await collectionLocator.innerText()).trim()
+      : '';
+    const location = (await locationLocator.isVisible())
       ? (await locationLocator.innerText()).trim()
       : '';
-    const isUnavailable = await unavailableBadge.isVisible().catch(() => false);
-    const hasBookNowCta = await bookNowLink.isVisible().catch(() => false);
+    const isUnavailable = await unavailableBadge.isVisible();
+    const hasBookNowCta = await bookNowLink.isVisible();
 
     let memberPriceText: string | null = null;
     let memberPriceValue: number | null = null;
 
-    if (!isUnavailable && (await memberPriceHeading.isVisible().catch(() => false))) {
+    if (!isUnavailable && (await memberPriceHeading.isVisible())) {
       memberPriceText = (await memberPriceHeading.innerText()).trim();
-      const numericString = memberPriceText.replace(/[^\d.]/g, '');
-      memberPriceValue = numericString ? Number(numericString) : null;
+      memberPriceValue = parseDisplayedPrice(memberPriceText);
     }
 
     return {
       name,
       brand,
+      collection,
       location,
       isUnavailable,
       memberPriceText,
@@ -155,11 +206,9 @@ export class SearchResultsPage extends BasePage {
    */
   async getAllVisibleCardSummaries(): Promise<HotelCardSummary[]> {
     const count = await this.getVisibleCardCount();
-    const summaries: HotelCardSummary[] = [];
-    for (let i = 0; i < count; i++) {
-      summaries.push(await this.getHotelCardSummary(i));
-    }
-    return summaries;
+    return Promise.all(
+      Array.from({ length: count }, (_unused, index) => this.getHotelCardSummary(index)),
+    );
   }
 
   /**
@@ -177,11 +226,46 @@ export class SearchResultsPage extends BasePage {
 
     if (enabled) {
       await expect(this.availableOnlyCheckbox).toBeChecked();
-      await expect(this.page.locator('.tid-card .tid-hotelUnavailable')).toHaveCount(0);
+      await expect(this.page.locator('.tid-card:visible .tid-hotelUnavailable')).toHaveCount(0);
     } else {
       await expect(this.availableOnlyCheckbox).not.toBeChecked();
     }
 
+    if (this.guard) {
+      this.guard.assertHealthy();
+    }
+  }
+
+  async setHotelCollectionFilter(collection: string): Promise<void> {
+    const escapedCollection = collection.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const collectionLabel = this.page
+      .locator('label:visible')
+      .filter({ hasText: new RegExp(`^\\s*${escapedCollection}\\s*$`, 'i') })
+      .first();
+    const collectionCheckbox = collectionLabel.locator('input[type="checkbox"]');
+
+    await expect(collectionLabel).toBeVisible();
+    await expect(collectionCheckbox).toBeEnabled();
+
+    if (!(await collectionCheckbox.isChecked())) {
+      await collectionLabel.click();
+    }
+
+    await expect(collectionCheckbox).toBeChecked();
+    await expect
+      .poll(
+        async () => {
+          const cards = await this.getAllVisibleCardSummaries();
+          return (
+            cards.length > 0 &&
+            cards.every(
+              (card) => card.collection.toLowerCase() === collection.toLowerCase(),
+            )
+          );
+        },
+        { timeout: environment.rateHydrationTimeoutMs },
+      )
+      .toBe(true);
     if (this.guard) {
       this.guard.assertHealthy();
     }
@@ -214,23 +298,13 @@ export class SearchResultsPage extends BasePage {
    */
   async getAvailableMemberPrices(): Promise<number[]> {
     const summaries = await this.getAllVisibleCardSummaries();
-    return summaries
-      .filter((card) => !card.isUnavailable && card.memberPriceValue !== null)
-      .map((card) => card.memberPriceValue!);
-  }
-
-  async switchToListView(): Promise<void> {
-    await expect(this.listViewButton).toBeVisible();
-    await this.listViewButton.click();
-  }
-
-  async switchToCardView(): Promise<void> {
-    await expect(this.cardViewButton).toBeVisible();
-    await this.cardViewButton.click();
+    return summaries.flatMap((card) =>
+      !card.isUnavailable && card.memberPriceValue !== null ? [card.memberPriceValue] : [],
+    );
   }
 
   async clickShowMoreIfAvailable(): Promise<boolean> {
-    const isVisible = await this.showMoreButton.isVisible().catch(() => false);
+    const isVisible = await this.showMoreButton.isVisible();
     if (!isVisible) {
       return false;
     }

@@ -23,8 +23,10 @@ export interface SortScenario {
 }
 
 export const HOTEL_SEARCH_TEST_DATA = {
+  hotelCollectionFilter: 'Signature Luxury',
+
   primarySearchAndFilterCase: {
-    testId: 'GHA_TC_001',
+    testId: 'GHA_POS_001',
     destinationQuery: 'Dubai',
     suggestionText: 'Dubai',
     checkInOffsetDays: 35,
@@ -41,7 +43,7 @@ export const HOTEL_SEARCH_TEST_DATA = {
 
   additionalSearchCases: [
     {
-      testId: 'GHA_TC_001B',
+      testId: 'GHA_POS_003',
       destinationQuery: 'London',
       suggestionText: 'London',
       checkInOffsetDays: 45,
@@ -71,6 +73,7 @@ export const HOTEL_SEARCH_TEST_DATA = {
   } satisfies SortScenario,
 
   negativeCases: {
+    emptyDestinationError: 'Please enter a city, country, brand or hotel to start searching.',
     unknownDestinationQuery: 'AtlantisNonExistentCity999',
   },
 };

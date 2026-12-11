@@ -1,4 +1,5 @@
 import { expect, Locator, Page } from '@playwright/test';
+import { assertTestTargetAllowed, environment } from '../config/environment';
 import { RateLimitGuardHandle } from '../utils/rateLimitGuard';
 
 export abstract class BasePage {
@@ -20,6 +21,7 @@ export abstract class BasePage {
    * Navigates to a relative or absolute URL while guarding against rate limits and bot walls.
    */
   protected async navigateTo(path: string): Promise<void> {
+    assertTestTargetAllowed(new URL(path, environment.baseUrl).toString());
     await this.runGuarded(this.page.goto(path, { waitUntil: 'domcontentloaded' }));
     if (this.guard) {
       await this.guard.checkPageForChallenge();
@@ -30,7 +32,7 @@ export abstract class BasePage {
    * Dismisses the CookieYes banner when present (e.g., EU/GDPR regions).
    */
   async dismissCookieBannerIfPresent(): Promise<void> {
-    const isVisible = await this.cookieAcceptButton.isVisible().catch(() => false);
+    const isVisible = await this.cookieAcceptButton.isVisible();
     if (isVisible) {
       await this.cookieAcceptButton.click();
       await expect(this.cookieAcceptButton).toBeHidden();

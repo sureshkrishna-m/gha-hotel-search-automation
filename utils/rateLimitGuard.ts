@@ -1,4 +1,5 @@
 import { Page, Response, TestInfo } from '@playwright/test';
+import { environment } from '../config/environment';
 
 export interface RateLimitViolation {
   reason: string;
@@ -71,7 +72,7 @@ function isAnalyticsTelemetryUrl(url: string): boolean {
   return ANALYTICS_TELEMETRY_PATTERNS.some((pattern) => pattern.test(url));
 }
 
-function isRelevantRequest(response: Response): boolean {
+function isRelevantRequest(response: Response, monitoredHosts: string[]): boolean {
   const url = response.url();
   const resourceType = response.request().resourceType();
 
@@ -83,16 +84,15 @@ function isRelevantRequest(response: Response): boolean {
     return false;
   }
 
-  // Monitor API/XHR/Fetch calls and any response from the target site or local test servers
-  if (
-    url.includes('ghadiscovery.com') ||
-    url.includes('localhost') ||
-    url.includes('127.0.0.1')
-  ) {
-    return resourceType === 'xhr' || resourceType === 'fetch' || resourceType === 'document';
-  }
-
-  return false;
+  const hostname = new URL(url).hostname.toLowerCase();
+  const isMonitoredHost = monitoredHosts.some(
+    (host) => hostname === host || hostname.endsWith(`.${host}`),
+  );
+  const isLocalTestHost = hostname === 'localhost' || hostname === '127.0.0.1';
+  return (
+    (isMonitoredHost || isLocalTestHost) &&
+    (resourceType === 'xhr' || resourceType === 'fetch' || resourceType === 'document')
+  );
 }
 
 function hasCloudflareChallengeHeaders(headers: Record<string, string>): boolean {
@@ -111,15 +111,22 @@ export function attachRateLimitGuard(
   page: Page,
   testInfo?: TestInfo,
 ): RateLimitGuardHandle {
-  const strictMode = (process.env.STRICT_RATE_LIMIT_GUARD ?? 'true').toLowerCase() !== 'false';
+  const strictMode = environment.strictRateLimitGuard;
   let firstViolation: RateLimitViolation | null = null;
   let rejectAbort: ((err: RateLimitOrBotProtectionError) => void) | null = null;
 
-  const abortPromise = new Promise<never>((_resolve, reject) => {
-    rejectAbort = reject;
-  });
-  // Prevent Node unhandledRejection warnings if no caller is actively racing abortPromise
-  abortPromise.catch(() => undefined);
+  const createAbortSignal = (): Promise<never> => {
+    const promise = new Promise<never>((_resolve, reject) => {
+      rejectAbort = reject;
+    });
+    promise.catch(() => undefined);
+    return promise;
+  };
+  let abortPromise = createAbortSignal();
+
+  const resetAbortSignal = (): void => {
+    abortPromise = createAbortSignal();
+  };
 
   const recordViolation = (violation: RateLimitViolation): void => {
     if (firstViolation) {
@@ -162,7 +169,7 @@ export function attachRateLimitGuard(
       return;
     }
 
-    if (!isRelevantRequest(response)) {
+    if (!isRelevantRequest(response, environment.rateLimitMonitoredHosts)) {
       return;
     }
 
@@ -211,9 +218,18 @@ export function attachRateLimitGuard(
 
   page.on('response', onResponse);
 
+  const assertHealthy = (): void => {
+    if (firstViolation && strictMode) {
+      throw new RateLimitOrBotProtectionError(firstViolation);
+    }
+  };
+
   const checkPageForChallenge = async (): Promise<void> => {
     if (firstViolation) {
-      throw new RateLimitOrBotProtectionError(firstViolation);
+      if (strictMode) {
+        assertHealthy();
+      }
+      return;
     }
 
     const currentUrl = page.url();
@@ -223,42 +239,46 @@ export function attachRateLimitGuard(
         url: currentUrl,
         timestamp: new Date().toISOString(),
       });
-      throw new RateLimitOrBotProtectionError(firstViolation!);
+      if (strictMode) {
+        assertHealthy();
+      }
+      return;
     }
 
     for (const selector of BOT_CHALLENGE_SELECTORS) {
       const locator = page.locator(selector).first();
-      if ((await locator.count()) > 0 && (await locator.isVisible().catch(() => false))) {
+      if ((await locator.count()) > 0 && (await locator.isVisible())) {
         recordViolation({
           reason: 'CAPTCHA / Bot Challenge widget visible on page',
           url: currentUrl,
           timestamp: new Date().toISOString(),
           details: `Matched selector: ${selector}`,
         });
-        throw new RateLimitOrBotProtectionError(firstViolation!);
+        break;
       }
     }
 
-    const title = await page.title().catch(() => '');
-    const titlePattern = BOT_CHALLENGE_TEXT_PATTERNS.find((pattern) => pattern.test(title));
-    if (titlePattern) {
-      recordViolation({
-        reason: 'Bot protection interstitial page title detected',
-        url: currentUrl,
-        timestamp: new Date().toISOString(),
-        details: `Title="${title}"`,
-      });
-      throw new RateLimitOrBotProtectionError(firstViolation!);
+    if (!firstViolation) {
+      const title = await page.title();
+      const titlePattern = BOT_CHALLENGE_TEXT_PATTERNS.find((pattern) => pattern.test(title));
+      if (titlePattern) {
+        recordViolation({
+          reason: 'Bot protection interstitial page title detected',
+          url: currentUrl,
+          timestamp: new Date().toISOString(),
+          details: `Title="${title}"`,
+        });
+      }
+    }
+
+    if (strictMode) {
+      assertHealthy();
     }
   };
 
   return {
     getViolation: () => firstViolation,
-    assertHealthy: () => {
-      if (firstViolation && strictMode) {
-        throw new RateLimitOrBotProtectionError(firstViolation);
-      }
-    },
+    assertHealthy,
     checkPageForChallenge,
     guardAction: async <T>(operation: Promise<T>): Promise<T> => {
       if (firstViolation && strictMode) {
@@ -268,6 +288,7 @@ export function attachRateLimitGuard(
     },
     reset: () => {
       firstViolation = null;
+      resetAbortSignal();
     },
     dispose: () => {
       page.off('response', onResponse);
